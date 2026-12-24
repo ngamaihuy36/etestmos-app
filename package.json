@@ -1,0 +1,70 @@
+{
+  "name": "lomo-practice",
+  "productName": "eTestMOS",
+  "version": "1.0.0",
+  "description": "App luyện thi tin học văn phòng – LOMO SMART SCHOOL",
+  "author": "LOMO SMART SCHOOL",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg --universal --publish never",
+    "release:win": "electron-builder --win nsis --x64 --publish always",
+    "release:mac": "electron-builder --mac dmg --universal --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "vn.lomo.practice",
+    "productName": "eTestMOS",
+    "copyright": "LOMO SMART SCHOOL",
+    "files": [
+      "main.js",
+      "preload.js",
+      "office.js",
+      "setup.html",
+      "config.json",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png",
+      "artifactName": "eTestMOS-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "eTestMOS",
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "build/icon.png",
+      "category": "public.app-category.education",
+      "artifactName": "eTestMOS.${ext}",
+      "identity": null,
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "13.0"
+    },
+    "dmg": {
+      "title": "eTestMOS"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

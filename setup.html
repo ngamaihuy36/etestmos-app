@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><title>eTestMOS</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>body{margin:0;font:16px/1.6 "Segoe UI",system-ui,-apple-system,sans-serif;background:#f3f6fa;color:#1d2733;display:grid;place-items:center;min-height:100vh}
+.card{background:#fff;border:1px solid #dfe5ec;border-radius:14px;padding:28px 32px;max-width:520px;width:90%}
+.logo{width:52px;height:52px;border-radius:12px;background:#0176CF;color:#fff;display:grid;place-items:center;font-weight:800;font-size:22px}
+h1{color:#0176CF;font-size:22px;margin:12px 0 4px}input{width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border:1px solid #c9d2dc;border-radius:8px;margin:8px 0}
+button{font:inherit;background:#0176CF;color:#fff;border:0;border-radius:8px;padding:10px 20px;cursor:pointer;margin-right:8px}button.sec{background:#fff;color:#0176CF;border:1px solid #0176CF}
+.err{background:#fdecec;border:1px solid #f5c2c2;border-radius:8px;padding:8px 12px;color:#a32020;display:none}.muted{color:#5f6b78;font-size:14px}</style></head>
+<body><div class="card"><div class="logo">eT</div><h1>eTestMOS</h1>
+<div class="err" id="err"></div>
+<div id="form"><p>Nhập địa chỉ trang eTestMOS mà thầy cô gửi:</p>
+<input id="u" placeholder="https://lomo-practice.ten-truong.workers.dev" autofocus>
+<div><button id="ok">Kết nối</button><button class="sec" id="retry" style="display:none">Thử lại</button></div>
+<p class="muted">Không cần cài thêm gì. App dùng Word, Excel, PowerPoint có sẵn trên máy.</p></div></div>
+<script>
+const q = new URLSearchParams(location.search); const u = document.getElementById('u'), err = document.getElementById('err');
+if (q.get('url')) u.value = q.get('url');
+if (q.get('err')) { err.style.display = 'block'; err.textContent = 'Không vào được trang (' + q.get('err') + '). Kiểm tra mạng rồi bấm Thử lại.'; document.getElementById('retry').style.display = ''; }
+document.getElementById('retry').onclick = () => window.lpApp.retry();
+document.getElementById('ok').onclick = async () => { try { await window.lpApp.setServer(u.value); } catch (e) { err.style.display = 'block'; err.textContent = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); } };
+u.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('ok').click(); });
+</script></body></html>

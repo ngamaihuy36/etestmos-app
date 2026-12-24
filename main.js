@@ -1,0 +1,126 @@
+// eTestMOS – app cài trên máy học viên (Windows 10/11, macOS 13+)
+// App mở trang web eTestMOS của thầy cô và thêm cầu nối với Word, Excel, PowerPoint trên máy.
+const { app, BrowserWindow, ipcMain, shell, screen, dialog, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const office = require('./office');
+
+const CONF_FILE = () => path.join(app.getPath('userData'), 'config.json');
+function readConf() {
+  let base = {}; try { base = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch (e) { }
+  let user = {}; try { user = JSON.parse(fs.readFileSync(CONF_FILE(), 'utf8')); } catch (e) { }
+  return Object.assign({ serverUrl: '' }, base, user);
+}
+function saveConf(c) { fs.mkdirSync(path.dirname(CONF_FILE()), { recursive: true }); fs.writeFileSync(CONF_FILE(), JSON.stringify(c, null, 1)); }
+let conf, win, normalBounds = null, barOn = false;
+const WORK_ROOT = () => path.join(app.getPath('documents'), 'eTestMOS');
+const safe = (s) => String(s || '').normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'tep';
+const origin = () => { try { return new URL(conf.serverUrl).origin; } catch (e) { return ''; } };
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 900, minHeight: 240, title: 'eTestMOS', icon: path.join(__dirname, 'build', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, partition: 'persist:lomo', spellcheck: false }
+  });
+  win.removeMenu();
+  // chỉ mở trang của máy chủ trong app; link ngoài mở bằng trình duyệt
+  win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('http')) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:') && new URL(url).origin !== origin()) { e.preventDefault(); shell.openExternal(url); } });
+  win.webContents.on('did-fail-load', (e, code, desc, url, isMain) => { if (isMain && code !== -3) win.loadFile('setup.html', { query: { err: desc, url: conf.serverUrl } }); });
+  win.on('close', (e) => { if (barOn) { e.preventDefault(); setBar(false); } });
+  // tải tệp từ trang (ví dụ bấm link tải) → lưu vào thư mục Tải về như trình duyệt
+  win.webContents.session.on('will-download', (e, item) => { item.setSavePath(path.join(app.getPath('downloads'), item.getFilename())); item.once('done', (ev, st) => { if (st === 'completed') shell.showItemInFolder(item.getSavePath()); }); });
+  if (conf.serverUrl) win.loadURL(conf.serverUrl); else win.loadFile('setup.html');
+}
+
+// thanh nhiệm vụ nằm dưới màn hình, luôn trên cùng (như GMetrix)
+const BAR_H = 270, SIDE_W = 400;
+let barMode = 'bar';
+function boundsFor(wa, mode) { return mode === 'left' ? { x: wa.x, y: wa.y, width: SIDE_W, height: wa.height } : { x: wa.x, y: wa.y + wa.height - BAR_H, width: wa.width, height: BAR_H }; }
+function setBar(on, mode) {
+  if (!win) return;
+  mode = mode === 'left' ? 'left' : 'bar';
+  if (on && !barOn) {
+    normalBounds = win.getBounds();
+    const wa = screen.getDisplayMatching(normalBounds).workArea;
+    win.setMinimumSize(mode === 'left' ? 300 : 600, 200);
+    win.setBounds(boundsFor(wa, mode));
+    win.setAlwaysOnTop(true, 'floating');
+    barOn = true; barMode = mode;
+  } else if (on && barOn && mode !== barMode) {
+    const wa = screen.getDisplayMatching(win.getBounds()).workArea;
+    win.setMinimumSize(mode === 'left' ? 300 : 600, 200);
+    win.setBounds(boundsFor(wa, mode)); barMode = mode;
+  } else if (!on && barOn) {
+    win.setAlwaysOnTop(false);
+    if (normalBounds) win.setBounds(normalBounds);
+    win.setMinimumSize(900, 240);
+    barOn = false;
+  }
+  win.webContents.send('lp:bar', barOn, barOn ? barMode : null);
+  return barOn;
+}
+function officeArea() {
+  const wa = screen.getDisplayMatching(win.getBounds()).workArea, sc = screen.getDisplayMatching(win.getBounds()).scaleFactor;
+  if (barOn && barMode === 'left') return { x: wa.x + SIDE_W, y: wa.y, width: wa.width - SIDE_W, height: wa.height, scale: sc };
+  return { x: wa.x, y: wa.y, width: wa.width, height: wa.height - (barOn ? BAR_H : 0), scale: sc };
+}
+
+// ---- cầu nối cho trang web (window.lpApp) ----
+const fromThisServer = (e) => { try { return new URL(e.senderFrame.url).origin === origin(); } catch (x) { return false; } };
+const projDir = (attempt, pid, title) => path.join(WORK_ROOT(), safe(`Lượt ${attempt} – ${title || 'Dự án ' + pid}`));
+ipcMain.handle('lp:info', () => ({ version: app.getVersion(), platform: process.platform, workRoot: WORK_ROOT() }));
+ipcMain.handle('lp:open', async (e, a) => {
+  if (!fromThisServer(e)) throw new Error('Không có quyền.');
+  const dir = projDir(a.attempt, a.pid, a.title); fs.mkdirSync(dir, { recursive: true });
+  const main = path.join(dir, safe(a.file.name));
+  if (a.fresh && fs.existsSync(main)) { await office.close(a.kind, main, false).catch(() => { }); fs.rmSync(main, { force: true }); }
+  for (const f of a.files) {
+    const p = path.join(dir, safe(f.name));
+    if (p === main && fs.existsSync(main)) continue; // không ghi đè bài đang làm
+    fs.writeFileSync(p, Buffer.from(f.data));
+  }
+  fs.writeFileSync(path.join(dir, '.lomo.json'), JSON.stringify({ attempt: a.attempt, pid: a.pid, kind: a.kind, file: main, at: Date.now() }));
+  const err = await shell.openPath(main);
+  if (err) throw new Error('Không mở được tệp bằng ' + ({ word: 'Word', excel: 'Excel', ppt: 'PowerPoint' }[a.kind]) + ': ' + err + '. Máy đã cài Office chưa?');
+  setBar(true, a.layout);
+  office.arrange(a.kind, main, officeArea());
+  return { dir, file: main };
+});
+ipcMain.handle('lp:collect', async (e, a) => {
+  if (!fromThisServer(e)) throw new Error('Không có quyền.');
+  let meta = null; try { const dirs = fs.readdirSync(WORK_ROOT()).map(d => path.join(WORK_ROOT(), d)); for (const d of dirs) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { meta = m; break; } } catch (x) { } } } catch (x) { }
+  if (!meta || !fs.existsSync(meta.file)) throw new Error('Chưa thấy tệp bài làm trên máy. Bấm "Mở tệp" trước.');
+  const saved = await office.save(meta.kind, meta.file).catch(() => false);
+  const data = fs.readFileSync(meta.file);
+  let files = []; try { files = fs.readdirSync(path.dirname(meta.file), { withFileTypes: true }).filter(x => x.isFile() && !x.name.startsWith('~$') && !x.name.startsWith('.')).slice(0, 200).map(x => ({ name: x.name, size: fs.statSync(path.join(path.dirname(meta.file), x.name)).size })); } catch (e) { }
+  return { name: path.basename(meta.file), bytes: new Uint8Array(data), saved, files };
+});
+ipcMain.handle('lp:end', async (e, a) => {
+  if (!fromThisServer(e)) throw new Error('Không có quyền.');
+  try { for (const d of fs.readdirSync(WORK_ROOT())) { try { const m = JSON.parse(fs.readFileSync(path.join(WORK_ROOT(), d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt) await office.close(m.kind, m.file, a.save !== false).catch(() => { }); } catch (x) { } } } catch (x) { }
+  setBar(false);
+  return true;
+});
+ipcMain.handle('lp:bar', (e, on, mode) => setBar(!!on, mode));
+ipcMain.handle('lp:folder', () => { fs.mkdirSync(WORK_ROOT(), { recursive: true }); shell.openPath(WORK_ROOT()); return true; });
+ipcMain.handle('lp:setServer', async (e, url) => {
+  let u; try { u = new URL(String(url).trim()); } catch (x) { throw new Error('Địa chỉ chưa đúng. Ví dụ: https://lomo-practice.ten-truong.workers.dev'); }
+  if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') throw new Error('Địa chỉ phải bắt đầu bằng https://');
+  conf.serverUrl = u.origin; saveConf({ serverUrl: conf.serverUrl }); win.loadURL(conf.serverUrl); return true;
+});
+ipcMain.handle('lp:retry', () => { if (conf.serverUrl) win.loadURL(conf.serverUrl); return true; });
+
+const single = app.requestSingleInstanceLock();
+if (!single) app.quit();
+else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(() => {
+    conf = readConf();
+    Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'Xem', submenu: [{ role: 'reload', label: 'Tải lại' }, { label: 'Đổi máy chủ…', click: () => win.loadFile('setup.html', { query: { url: conf.serverUrl, change: '1' } }) }, { label: 'Mở thư mục bài làm', click: () => { fs.mkdirSync(WORK_ROOT(), { recursive: true }); shell.openPath(WORK_ROOT()); } }] }]) : null);
+    createWindow();
+    if (process.platform === 'win32' && app.isPackaged) { try { require('electron-updater').autoUpdater.checkForUpdatesAndNotify(); } catch (e) { } }
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  });
+  app.on('window-all-closed', () => app.quit());
+}
