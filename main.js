@@ -5,11 +5,14 @@ const path = require('path');
 const fs = require('fs');
 const office = require('./office');
 
+const DEFAULT_URL = 'https://etestmos.lomonoxop.workers.dev';
 const CONF_FILE = () => path.join(app.getPath('userData'), 'config.json');
 function readConf() {
   let base = {}; try { base = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch (e) { }
   let user = {}; try { user = JSON.parse(fs.readFileSync(CONF_FILE(), 'utf8')); } catch (e) { }
-  return Object.assign({ serverUrl: '' }, base, user);
+  const c = Object.assign({ serverUrl: '' }, base, user);
+  if (!c.serverUrl) c.serverUrl = base.serverUrl || DEFAULT_URL; // luôn có địa chỉ, học sinh không phải nhập
+  return c;
 }
 function saveConf(c) { fs.mkdirSync(path.dirname(CONF_FILE()), { recursive: true }); fs.writeFileSync(CONF_FILE(), JSON.stringify(c, null, 1)); }
 let conf, win, normalBounds = null, barOn = false;
