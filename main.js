@@ -117,15 +117,16 @@ ipcMain.handle('lp:closeProject', async (e, a) => {
 // Dự án đã chấm xong: lưu, đóng tài liệu, rồi xóa thư mục bài làm của dự án đó cho gọn (bài đã nộp lên máy chủ)
 ipcMain.handle('lp:cleanProject', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
-  let removed = false;
+  let removed = false, closed = '', found = false;
   for (const d of allDirs()) {
     let m = null; try { m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); } catch (x) { continue; }
-    if (!(m.attempt === a.attempt && m.pid === a.pid)) continue;
-    await office.close(m.kind, m.file, true).catch(() => { });
+    if (!(String(m.attempt) === String(a.attempt) && String(m.pid) === String(a.pid))) continue;
+    found = true;
+    try { closed = String(await office.close(m.kind, m.file, true)); } catch (x) { closed = 'lỗi: ' + String(x && x.message || x).slice(0, 160); }
     await new Promise(r => setTimeout(r, 800));
     try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 6, retryDelay: 600 }); removed = !fs.existsSync(d); } catch (x) { }
   }
-  return removed;
+  return { removed, closed, found };
 });
 ipcMain.handle('lp:end', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');

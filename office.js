@@ -1,139 +1,59 @@
-// eTestMOS – app cài trên máy học viên (Windows 10/11, macOS 13+)
-// App mở trang web eTestMOS của thầy cô và thêm cầu nối với Word, Excel, PowerPoint trên máy.
-const { app, BrowserWindow, ipcMain, shell, screen, dialog, Menu } = require('electron');
+// Điều khiển Word / Excel / PowerPoint đang mở: lưu, đóng, xếp cửa sổ.
+// Windows: PowerShell + COM (có sẵn trong Windows). macOS: AppleScript (osascript, có sẵn).
+// Mọi việc ở đây là "cố gắng": lỗi thì bỏ qua, học viên vẫn tự bấm Lưu được.
+const { execFile } = require('child_process');
 const path = require('path');
-const fs = require('fs');
-const office = require('./office');
-
-const CONF_FILE = () => path.join(app.getPath('userData'), 'config.json');
-function readConf() {
-  let base = {}; try { base = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch (e) { }
-  let user = {}; try { user = JSON.parse(fs.readFileSync(CONF_FILE(), 'utf8')); } catch (e) { }
-  return Object.assign({ serverUrl: '' }, base, user);
+const PROG = { word: 'Word.Application', excel: 'Excel.Application', ppt: 'PowerPoint.Application' };
+const COLL = { word: 'Documents', excel: 'Workbooks', ppt: 'Presentations' };
+const MAC = { word: 'Microsoft Word', excel: 'Microsoft Excel', ppt: 'Microsoft PowerPoint' };
+const MACDOC = { word: 'document', excel: 'workbook', ppt: 'presentation' };
+const psq = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+const asq = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+function run(cmd, args, timeout) { return new Promise((res, rej) => execFile(cmd, args, { timeout: timeout || 15000, windowsHide: true }, (err, out) => err ? rej(err) : res(String(out || '').trim()))); }
+const ps = (script) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]);
+const osa = (script) => run('osascript', ['-e', script]);
+function winFind(kind, file) {
+  // tìm theo đường dẫn đầy đủ; không thấy thì tìm theo tên tệp (phòng đường dẫn khác dạng viết)
+  return `$ErrorActionPreference='Stop'; $a=[Runtime.InteropServices.Marshal]::GetActiveObject('${PROG[kind]}'); $d=$null; foreach($x in $a.${COLL[kind]}){ if($x.FullName -ieq ${psq(file)}){ $d=$x } }; if(-not $d){ foreach($x in $a.${COLL[kind]}){ if($x.Name -ieq ${psq(path.basename(file))}){ $d=$x } } };`;
 }
-function saveConf(c) { fs.mkdirSync(path.dirname(CONF_FILE()), { recursive: true }); fs.writeFileSync(CONF_FILE(), JSON.stringify(c, null, 1)); }
-let conf, win, normalBounds = null, barOn = false;
-const WORK_ROOT = () => path.join(app.getPath('documents'), 'eTestMOS');
-const safe = (s) => String(s || '').normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'tep';
-const origin = () => { try { return new URL(conf.serverUrl).origin; } catch (e) { return ''; } };
-
-function createWindow() {
-  win = new BrowserWindow({
-    width: 1280, height: 860, minWidth: 900, minHeight: 240, title: 'eTestMOS', icon: path.join(__dirname, 'build', 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, partition: 'persist:lomo', spellcheck: false }
-  });
-  win.removeMenu();
-  // chỉ mở trang của máy chủ trong app; link ngoài mở bằng trình duyệt
-  win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('http')) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:') && new URL(url).origin !== origin()) { e.preventDefault(); shell.openExternal(url); } });
-  win.webContents.on('did-fail-load', (e, code, desc, url, isMain) => { if (isMain && code !== -3) win.loadFile('setup.html', { query: { err: desc, url: conf.serverUrl } }); });
-  win.on('close', (e) => { if (barOn) { e.preventDefault(); setBar(false); } });
-  // tải tệp từ trang (ví dụ bấm link tải) → lưu vào thư mục Tải về như trình duyệt
-  win.webContents.session.on('will-download', (e, item) => { item.setSavePath(path.join(app.getPath('downloads'), item.getFilename())); item.once('done', (ev, st) => { if (st === 'completed') shell.showItemInFolder(item.getSavePath()); }); });
-  if (conf.serverUrl) win.loadURL(conf.serverUrl); else win.loadFile('setup.html');
-}
-
-// thanh nhiệm vụ nằm dưới màn hình, luôn trên cùng (như GMetrix)
-const BAR_H = 270, SIDE_W = 400;
-let barMode = 'bar';
-function boundsFor(wa, mode) { return mode === 'left' ? { x: wa.x, y: wa.y, width: SIDE_W, height: wa.height } : { x: wa.x, y: wa.y + wa.height - BAR_H, width: wa.width, height: BAR_H }; }
-function setBar(on, mode) {
-  if (!win) return;
-  mode = mode === 'left' ? 'left' : 'bar';
-  if (on && !barOn) {
-    normalBounds = win.getBounds();
-    const wa = screen.getDisplayMatching(normalBounds).workArea;
-    win.setMinimumSize(mode === 'left' ? 300 : 600, 200);
-    win.setBounds(boundsFor(wa, mode));
-    win.setAlwaysOnTop(true, 'floating');
-    barOn = true; barMode = mode;
-  } else if (on && barOn && mode !== barMode) {
-    const wa = screen.getDisplayMatching(win.getBounds()).workArea;
-    win.setMinimumSize(mode === 'left' ? 300 : 600, 200);
-    win.setBounds(boundsFor(wa, mode)); barMode = mode;
-  } else if (!on && barOn) {
-    win.setAlwaysOnTop(false);
-    if (normalBounds) win.setBounds(normalBounds);
-    win.setMinimumSize(900, 240);
-    barOn = false;
-  }
-  win.webContents.send('lp:bar', barOn, barOn ? barMode : null);
-  return barOn;
-}
-function officeArea() {
-  const wa = screen.getDisplayMatching(win.getBounds()).workArea, sc = screen.getDisplayMatching(win.getBounds()).scaleFactor;
-  if (barOn && barMode === 'left') return { x: wa.x + SIDE_W, y: wa.y, width: wa.width - SIDE_W, height: wa.height, scale: sc };
-  return { x: wa.x, y: wa.y, width: wa.width, height: wa.height - (barOn ? BAR_H : 0), scale: sc };
-}
-
-// ---- cầu nối cho trang web (window.lpApp) ----
-const fromThisServer = (e) => { try { return new URL(e.senderFrame.url).origin === origin(); } catch (x) { return false; } };
-const projDir = (attempt, pid, title) => path.join(WORK_ROOT(), safe(`Lượt ${attempt} – ${title || 'Dự án ' + pid}`));
-ipcMain.handle('lp:info', () => ({ version: app.getVersion(), platform: process.platform, workRoot: WORK_ROOT() }));
-ipcMain.handle('lp:open', async (e, a) => {
-  if (!fromThisServer(e)) throw new Error('Không có quyền.');
-  const dir = projDir(a.attempt, a.pid, a.title); fs.mkdirSync(dir, { recursive: true });
-  const main = path.join(dir, safe(a.file.name));
-  if (a.fresh && fs.existsSync(main)) { await office.close(a.kind, main, false).catch(() => { }); fs.rmSync(main, { force: true }); }
-  const resDir = path.join(dir, 'GMetrixTemplates'); // tài nguyên (ảnh, tệp để chèn) nằm trong thư mục này, đúng như lời đề
-  fs.mkdirSync(resDir, { recursive: true });
-  for (const f of a.files) {
-    const isMain = f.name === a.file.name;
-    const p = isMain ? main : path.join(resDir, safe(f.name));
-    if (isMain && fs.existsSync(main)) continue; // không ghi đè bài đang làm
-    fs.writeFileSync(p, Buffer.from(f.data));
-  }
-  fs.writeFileSync(path.join(dir, '.lomo.json'), JSON.stringify({ attempt: a.attempt, pid: a.pid, kind: a.kind, file: main, at: Date.now() }));
-  const err = await shell.openPath(main);
-  if (err) throw new Error('Không mở được tệp bằng ' + ({ word: 'Word', excel: 'Excel', ppt: 'PowerPoint' }[a.kind]) + ': ' + err + '. Máy đã cài Office chưa?');
-  setBar(true, a.layout);
-  office.arrange(a.kind, main, officeArea());
-  return { dir, file: main };
-});
-ipcMain.handle('lp:collect', async (e, a) => {
-  if (!fromThisServer(e)) throw new Error('Không có quyền.');
-  let meta = null; try { const dirs = fs.readdirSync(WORK_ROOT()).map(d => path.join(WORK_ROOT(), d)); for (const d of dirs) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { meta = m; break; } } catch (x) { } } } catch (x) { }
-  if (!meta || !fs.existsSync(meta.file)) throw new Error('Chưa thấy tệp bài làm trên máy. Bấm "Mở tệp" trước.');
-  const saved = await office.save(meta.kind, meta.file).catch(() => false);
-  const view = await office.viewState(meta.kind, meta.file).catch(() => null);
-  const data = fs.readFileSync(meta.file);
-  let files = []; try { files = fs.readdirSync(path.dirname(meta.file), { withFileTypes: true }).filter(x => x.isFile() && !x.name.startsWith('~$') && !x.name.startsWith('.')).slice(0, 200).map(x => ({ name: x.name, size: fs.statSync(path.join(path.dirname(meta.file), x.name)).size })); } catch (e) { }
-  return { name: path.basename(meta.file), bytes: new Uint8Array(data), saved, files, view };
-});
-ipcMain.handle('lp:closeProject', async (e, a) => {
-  if (!fromThisServer(e)) throw new Error('Không có quyền.');
-  try {
-    for (const d of fs.readdirSync(WORK_ROOT())) {
-      try { const m = JSON.parse(fs.readFileSync(path.join(WORK_ROOT(), d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { await office.close(m.kind, m.file, a.save !== false).catch(() => { }); return true; } } catch (x) { }
-    }
-  } catch (x) { }
+async function save(kind, file) {
+  if (process.platform === 'win32') { const out = await ps(winFind(kind, file) + ` if($d){ $d.Save(); 'ok' } else { 'none' }`); return out === 'ok'; }
+  if (process.platform === 'darwin') { const nm = path.basename(file); const out = await osa(`tell application ${asq(MAC[kind])}\n if it is running then\n repeat with d in (every ${MACDOC[kind]})\n if name of d is ${asq(nm)} then\n save d\n return "ok"\n end if\n end repeat\n end if\n return "none"\nend tell`); return out === 'ok'; }
   return false;
-});
-ipcMain.handle('lp:end', async (e, a) => {
-  if (!fromThisServer(e)) throw new Error('Không có quyền.');
-  try { for (const d of fs.readdirSync(WORK_ROOT())) { try { const m = JSON.parse(fs.readFileSync(path.join(WORK_ROOT(), d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt) await office.close(m.kind, m.file, a.save !== false).catch(() => { }); } catch (x) { } } } catch (x) { }
-  setBar(false);
-  return true;
-});
-ipcMain.handle('lp:bar', (e, on, mode) => setBar(!!on, mode));
-ipcMain.handle('lp:folder', () => { fs.mkdirSync(WORK_ROOT(), { recursive: true }); shell.openPath(WORK_ROOT()); return true; });
-ipcMain.handle('lp:setServer', async (e, url) => {
-  let u; try { u = new URL(String(url).trim()); } catch (x) { throw new Error('Địa chỉ chưa đúng. Ví dụ: https://lomo-practice.ten-truong.workers.dev'); }
-  if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') throw new Error('Địa chỉ phải bắt đầu bằng https://');
-  conf.serverUrl = u.origin; saveConf({ serverUrl: conf.serverUrl }); win.loadURL(conf.serverUrl); return true;
-});
-ipcMain.handle('lp:retry', () => { if (conf.serverUrl) win.loadURL(conf.serverUrl); return true; });
-
-const single = app.requestSingleInstanceLock();
-if (!single) app.quit();
-else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(() => {
-    conf = readConf();
-    Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'Xem', submenu: [{ role: 'reload', label: 'Tải lại' }, { label: 'Đổi máy chủ…', click: () => win.loadFile('setup.html', { query: { url: conf.serverUrl, change: '1' } }) }, { label: 'Mở thư mục bài làm', click: () => { fs.mkdirSync(WORK_ROOT(), { recursive: true }); shell.openPath(WORK_ROOT()); } }] }]) : null);
-    createWindow();
-    if (process.platform === 'win32' && app.isPackaged) { try { require('electron-updater').autoUpdater.checkForUpdatesAndNotify(); } catch (e) { } }
-    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-  });
-  app.on('window-all-closed', () => app.quit());
 }
+async function close(kind, file, doSave) {
+  if (process.platform === 'win32') {
+    const c = kind === 'word' ? `$d.Close(${doSave ? -1 : 0})` : kind === 'excel' ? `$d.Close(${doSave ? '$true' : '$false'})` : `${doSave ? '$d.Save(); ' : ''}$d.Close()`;
+    return ps(winFind(kind, file) + ` if($d){ ${c}; 'ok' } else { 'none' }`);
+  }
+  if (process.platform === 'darwin') { const nm = path.basename(file); return osa(`tell application ${asq(MAC[kind])}\n if it is running then\n repeat with d in (every ${MACDOC[kind]})\n if name of d is ${asq(nm)} then\n close d saving ${doSave ? 'yes' : 'no'}\n end if\n end repeat\n end if\nend tell`); }
+}
+// đặt cửa sổ Office ở phần trên màn hình, chừa chỗ cho thanh nhiệm vụ
+function arrange(kind, file, area) {
+  const tries = [3000, 6000, 10000];
+  const once = async () => {
+    if (process.platform === 'win32') {
+      const k = 0.75 / (area.scale || 1) * (area.scale || 1); // điểm = px * 0.75 (Office tính theo điểm, đã theo tỉ lệ màn hình)
+      const pt = (v) => Math.round(v / (area.scale || 1) * 0.75 * (area.scale || 1));
+      const st = kind === 'word' ? '$a.WindowState=0' : kind === 'excel' ? '$a.WindowState=-4143' : '$a.WindowState=1';
+      const tgt = kind === 'ppt' ? '$w=$a.ActiveWindow' : '$w=$a';
+      return ps(`$ErrorActionPreference='Stop'; $a=[Runtime.InteropServices.Marshal]::GetActiveObject('${PROG[kind]}'); ${st}; ${tgt}; $w.Left=${pt(area.x)}; $w.Top=${pt(area.y)}; $w.Width=${pt(area.width)}; $w.Height=${pt(area.height)}; 'ok'`);
+    }
+    if (process.platform === 'darwin') return osa(`tell application ${asq(MAC[kind])}\n activate\n set bounds of front window to {${area.x}, ${area.y + 25}, ${area.x + area.width}, ${area.y + area.height}}\nend tell`);
+  };
+  for (const t of tries) setTimeout(() => once().catch(() => { }), t);
+}
+
+// Đọc trạng thái cửa sổ (Show/Hide ¶, thước, đường lưới, zoom…) — thứ không lưu trong tệp.
+// Chỉ Windows (COM). macOS: không đọc được, trả null.
+async function viewState(kind, file) {
+  if (process.platform !== 'win32') return null;
+  const get = (expr) => `$(try{ ${expr} }catch{ $null })`;
+  let body;
+  if (kind === 'word') body = `$w=$d.Windows.Item(1); $v=$w.View; [pscustomobject]@{ showAll=(${get('$v.ShowAll')}); tabs=(${get('$v.ShowTabs')}); spaces=(${get('$v.ShowSpaces')}); hidden=(${get('$v.ShowHiddenText')}); rulers=(${get('$w.DisplayRulers')}); tableGrid=(${get('$v.TableGridlines')}); viewType=(${get('$v.Type')}); zoom=(${get('$v.Zoom.Percentage')}) }`;
+  else if (kind === 'excel') body = `$w=$d.Windows.Item(1); [pscustomobject]@{ gridlines=(${get('$w.DisplayGridlines')}); headings=(${get('$w.DisplayHeadings')}); formulaBar=(${get('$a.DisplayFormulaBar')}); zoom=(${get('$w.Zoom')}) }`;
+  else body = `$w=$a.ActiveWindow; [pscustomobject]@{ zoom=(${get('$w.View.Zoom')}) }`;
+  const out = await ps(winFind(kind, file) + ` if($d){ (${body}) | ConvertTo-Json -Compress } else { 'null' }`);
+  try { return JSON.parse(out); } catch (e) { return null; }
+}
+module.exports = { save, close, arrange, viewState };
