@@ -74,12 +74,22 @@ function officeArea() {
 const fromThisServer = (e) => { try { return new URL(e.senderFrame.url).origin === origin(); } catch (x) { return false; } };
 const allDirs = () => { const out = []; for (const r of [WORK_ROOT(), ...OLD_ROOTS()]) { try { for (const d of fs.readdirSync(r)) out.push(path.join(r, d)); } catch (x) { } } return out; };
 const projDir = (attempt, pid, title) => {
-  const n = safe(`Lượt ${attempt} – ${title || 'Dự án ' + pid}`), d = path.join(WORK_ROOT(), n), o = OLD_ROOTS().map(r => path.join(r, n)).find(x => fs.existsSync(x));
-  return !fs.existsSync(d) && o ? o : d;
+  const t = title || 'Dự án ' + pid;
+  const n = safe(`eTestMOS ${attempt} – ${t}`), old = safe(`Lượt ${attempt} – ${t}`);
+  const roots = [WORK_ROOT(), ...OLD_ROOTS()];
+  for (const r of roots) { if (fs.existsSync(path.join(r, n))) return path.join(r, n); }
+  for (const r of roots) { if (fs.existsSync(path.join(r, old))) return path.join(r, old); }
+  return path.join(WORK_ROOT(), n);
 };
+// Thư mục chưa xóa được (Word còn giữ tệp...): đánh dấu .lomo.done rồi thử lại nhiều lần, và quét khi mở app / mở dự án mới
+const rmDir = (d) => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 6, retryDelay: 600 }); } catch (x) { } return !fs.existsSync(d); };
+const markDone = (d) => { try { fs.writeFileSync(path.join(d, '.lomo.done'), '1'); } catch (x) { } };
+const sweepDone = () => { for (const d of allDirs()) { try { if (fs.existsSync(path.join(d, '.lomo.done'))) rmDir(d); } catch (x) { } } };
+const retryDone = () => { [4000, 12000, 30000, 70000, 150000].forEach(ms => setTimeout(sweepDone, ms)); };
 ipcMain.handle('lp:info', () => ({ version: app.getVersion(), platform: process.platform, workRoot: WORK_ROOT() }));
 ipcMain.handle('lp:open', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
+  try { sweepDone(); } catch (x) { }
   const dir = projDir(a.attempt, a.pid, a.title); fs.mkdirSync(dir, { recursive: true });
   const main = path.join(dir, safe(a.file.name));
   if (a.fresh && fs.existsSync(main)) { await office.close(a.kind, main, false).catch(() => { }); fs.rmSync(main, { force: true }); }
@@ -127,9 +137,10 @@ ipcMain.handle('lp:cleanProject', async (e, a) => {
     found = true;
     try { closed = String(await office.close(m.kind, m.file, true)); } catch (x) { closed = 'lỗi: ' + String(x && x.message || x).slice(0, 160); }
     await new Promise(r => setTimeout(r, 800));
-    try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 6, retryDelay: 600 }); removed = !fs.existsSync(d); } catch (x) { }
+    removed = rmDir(d);
+    if (!removed) { markDone(d); retryDone(); removed = 'later'; }
   }
-  return { removed, closed, found };
+  return { removed: !!removed, closed, found, later: removed === 'later' };
 });
 ipcMain.handle('lp:end', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
@@ -139,7 +150,7 @@ ipcMain.handle('lp:end', async (e, a) => {
   let removed = 0;
   if (a.remove !== false && mine.length) {
     await new Promise(r => setTimeout(r, 800));
-    for (const d of mine) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 6, retryDelay: 600 }); if (!fs.existsSync(d)) removed++; } catch (x) { } }
+    for (const d of mine) { if (rmDir(d)) removed++; else { markDone(d); retryDone(); } }
   }
   setBar(false);
   return { ok: true, found: mine.length, removed };
@@ -158,6 +169,7 @@ if (!single) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
+    try { sweepDone(); } catch (x) { }
     conf = readConf();
     Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'Xem', submenu: [{ role: 'reload', label: 'Tải lại' }, { label: 'Đổi máy chủ…', click: () => win.loadFile('setup.html', { query: { url: conf.serverUrl, change: '1' } }) }, { label: 'Mở thư mục bài làm', click: () => { fs.mkdirSync(WORK_ROOT(), { recursive: true }); shell.openPath(WORK_ROOT()); } }] }]) : null);
     createWindow();
