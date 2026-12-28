@@ -114,6 +114,19 @@ ipcMain.handle('lp:closeProject', async (e, a) => {
   } catch (x) { }
   return false;
 });
+// Dự án đã chấm xong: lưu, đóng tài liệu, rồi xóa thư mục bài làm của dự án đó cho gọn (bài đã nộp lên máy chủ)
+ipcMain.handle('lp:cleanProject', async (e, a) => {
+  if (!fromThisServer(e)) throw new Error('Không có quyền.');
+  let removed = false;
+  for (const d of allDirs()) {
+    let m = null; try { m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); } catch (x) { continue; }
+    if (!(m.attempt === a.attempt && m.pid === a.pid)) continue;
+    await office.close(m.kind, m.file, true).catch(() => { });
+    await new Promise(r => setTimeout(r, 800));
+    try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 6, retryDelay: 600 }); removed = !fs.existsSync(d); } catch (x) { }
+  }
+  return removed;
+});
 ipcMain.handle('lp:end', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
   try { for (const d of allDirs()) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt) await office.close(m.kind, m.file, a.save !== false).catch(() => { }); } catch (x) { } } } catch (x) { }
