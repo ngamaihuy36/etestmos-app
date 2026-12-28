@@ -13,7 +13,8 @@ function readConf() {
 }
 function saveConf(c) { fs.mkdirSync(path.dirname(CONF_FILE()), { recursive: true }); fs.writeFileSync(CONF_FILE(), JSON.stringify(c, null, 1)); }
 let conf, win, normalBounds = null, barOn = false;
-const WORK_ROOT = () => path.join(app.getPath('documents'), 'eTestMOS');
+const WORK_ROOT = () => path.join(app.getPath('home'), 'eTestMOS'); // C:\Users\<tên>\eTestMOS (không phụ thuộc OneDrive)
+const OLD_ROOT = () => path.join(app.getPath('documents'), 'eTestMOS'); // nơi cũ (bản 1.0), vẫn dùng nếu bài đang làm dở nằm ở đó
 const safe = (s) => String(s || '').normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'tep';
 const origin = () => { try { return new URL(conf.serverUrl).origin; } catch (e) { return ''; } };
 
@@ -68,7 +69,11 @@ function officeArea() {
 
 // ---- cầu nối cho trang web (window.lpApp) ----
 const fromThisServer = (e) => { try { return new URL(e.senderFrame.url).origin === origin(); } catch (x) { return false; } };
-const projDir = (attempt, pid, title) => path.join(WORK_ROOT(), safe(`Lượt ${attempt} – ${title || 'Dự án ' + pid}`));
+const allDirs = () => { const out = []; for (const r of [WORK_ROOT(), OLD_ROOT()]) { try { for (const d of fs.readdirSync(r)) out.push(path.join(r, d)); } catch (x) { } } return out; };
+const projDir = (attempt, pid, title) => {
+  const n = safe(`Lượt ${attempt} – ${title || 'Dự án ' + pid}`), d = path.join(WORK_ROOT(), n), o = path.join(OLD_ROOT(), n);
+  return !fs.existsSync(d) && fs.existsSync(o) ? o : d;
+};
 ipcMain.handle('lp:info', () => ({ version: app.getVersion(), platform: process.platform, workRoot: WORK_ROOT() }));
 ipcMain.handle('lp:open', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
@@ -92,7 +97,7 @@ ipcMain.handle('lp:open', async (e, a) => {
 });
 ipcMain.handle('lp:collect', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
-  let meta = null; try { const dirs = fs.readdirSync(WORK_ROOT()).map(d => path.join(WORK_ROOT(), d)); for (const d of dirs) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { meta = m; break; } } catch (x) { } } } catch (x) { }
+  let meta = null; try { const dirs = allDirs(); for (const d of dirs) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { meta = m; break; } } catch (x) { } } } catch (x) { }
   if (!meta || !fs.existsSync(meta.file)) throw new Error('Chưa thấy tệp bài làm trên máy. Bấm "Mở tệp" trước.');
   const saved = await office.save(meta.kind, meta.file).catch(() => false);
   const view = await office.viewState(meta.kind, meta.file).catch(() => null);
@@ -103,20 +108,20 @@ ipcMain.handle('lp:collect', async (e, a) => {
 ipcMain.handle('lp:closeProject', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
   try {
-    for (const d of fs.readdirSync(WORK_ROOT())) {
-      try { const m = JSON.parse(fs.readFileSync(path.join(WORK_ROOT(), d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { await office.close(m.kind, m.file, a.save !== false).catch(() => { }); return true; } } catch (x) { }
+    for (const d of allDirs()) {
+      try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { await office.close(m.kind, m.file, a.save !== false).catch(() => { }); return true; } } catch (x) { }
     }
   } catch (x) { }
   return false;
 });
 ipcMain.handle('lp:end', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
-  try { for (const d of fs.readdirSync(WORK_ROOT())) { try { const m = JSON.parse(fs.readFileSync(path.join(WORK_ROOT(), d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt) await office.close(m.kind, m.file, a.save !== false).catch(() => { }); } catch (x) { } } } catch (x) { }
+  try { for (const d of allDirs()) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt) await office.close(m.kind, m.file, a.save !== false).catch(() => { }); } catch (x) { } } } catch (x) { }
   setBar(false);
   return true;
 });
 ipcMain.handle('lp:bar', (e, on, mode) => setBar(!!on, mode));
-ipcMain.handle('lp:folder', () => { fs.mkdirSync(WORK_ROOT(), { recursive: true }); shell.openPath(WORK_ROOT()); return true; });
+ipcMain.handle('lp:folder', (e, a) => { let d = WORK_ROOT(); try { if (a && a.attempt) { const pd = projDir(a.attempt, a.pid, a.title); if (fs.existsSync(pd)) d = pd; } } catch (x) { } fs.mkdirSync(d, { recursive: true }); shell.openPath(d); return d; });
 ipcMain.handle('lp:setServer', async (e, url) => {
   let u; try { u = new URL(String(url).trim()); } catch (x) { throw new Error('Địa chỉ chưa đúng. Ví dụ: https://lomo-practice.ten-truong.workers.dev'); }
   if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') throw new Error('Địa chỉ phải bắt đầu bằng https://');
