@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('lpApp', {
     return ipcRenderer.invoke('lp:open', { attempt: a.attempt, pid: a.pid, kind: a.kind, title: a.title, fresh: !!a.fresh, layout: a.layout || 'bar', file: a.file, files });
   },
   collectProject: (a) => ipcRenderer.invoke('lp:collect', { attempt: a.attempt, pid: a.pid, kind: a.kind }),
+  closeProject: (a) => ipcRenderer.invoke('lp:closeProject', { attempt: a.attempt, pid: a.pid, save: a.save }),
   endAttempt: (a) => ipcRenderer.invoke('lp:end', { attempt: a.attempt, save: a.save }),
   bar: (on, mode) => ipcRenderer.invoke('lp:bar', on, mode),
   openFolder: () => ipcRenderer.invoke('lp:folder'),

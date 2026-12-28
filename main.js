@@ -75,9 +75,12 @@ ipcMain.handle('lp:open', async (e, a) => {
   const dir = projDir(a.attempt, a.pid, a.title); fs.mkdirSync(dir, { recursive: true });
   const main = path.join(dir, safe(a.file.name));
   if (a.fresh && fs.existsSync(main)) { await office.close(a.kind, main, false).catch(() => { }); fs.rmSync(main, { force: true }); }
+  const resDir = path.join(dir, 'GMetrixTemplates'); // tài nguyên (ảnh, tệp để chèn) nằm trong thư mục này, đúng như lời đề
+  fs.mkdirSync(resDir, { recursive: true });
   for (const f of a.files) {
-    const p = path.join(dir, safe(f.name));
-    if (p === main && fs.existsSync(main)) continue; // không ghi đè bài đang làm
+    const isMain = f.name === a.file.name;
+    const p = isMain ? main : path.join(resDir, safe(f.name));
+    if (isMain && fs.existsSync(main)) continue; // không ghi đè bài đang làm
     fs.writeFileSync(p, Buffer.from(f.data));
   }
   fs.writeFileSync(path.join(dir, '.lomo.json'), JSON.stringify({ attempt: a.attempt, pid: a.pid, kind: a.kind, file: main, at: Date.now() }));
@@ -96,6 +99,15 @@ ipcMain.handle('lp:collect', async (e, a) => {
   const data = fs.readFileSync(meta.file);
   let files = []; try { files = fs.readdirSync(path.dirname(meta.file), { withFileTypes: true }).filter(x => x.isFile() && !x.name.startsWith('~$') && !x.name.startsWith('.')).slice(0, 200).map(x => ({ name: x.name, size: fs.statSync(path.join(path.dirname(meta.file), x.name)).size })); } catch (e) { }
   return { name: path.basename(meta.file), bytes: new Uint8Array(data), saved, files, view };
+});
+ipcMain.handle('lp:closeProject', async (e, a) => {
+  if (!fromThisServer(e)) throw new Error('Không có quyền.');
+  try {
+    for (const d of fs.readdirSync(WORK_ROOT())) {
+      try { const m = JSON.parse(fs.readFileSync(path.join(WORK_ROOT(), d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { await office.close(m.kind, m.file, a.save !== false).catch(() => { }); return true; } } catch (x) { }
+    }
+  } catch (x) { }
+  return false;
 });
 ipcMain.handle('lp:end', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
