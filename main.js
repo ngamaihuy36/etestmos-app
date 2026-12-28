@@ -92,9 +92,10 @@ ipcMain.handle('lp:collect', async (e, a) => {
   let meta = null; try { const dirs = fs.readdirSync(WORK_ROOT()).map(d => path.join(WORK_ROOT(), d)); for (const d of dirs) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt && m.pid === a.pid) { meta = m; break; } } catch (x) { } } } catch (x) { }
   if (!meta || !fs.existsSync(meta.file)) throw new Error('Chưa thấy tệp bài làm trên máy. Bấm "Mở tệp" trước.');
   const saved = await office.save(meta.kind, meta.file).catch(() => false);
+  const view = await office.viewState(meta.kind, meta.file).catch(() => null);
   const data = fs.readFileSync(meta.file);
   let files = []; try { files = fs.readdirSync(path.dirname(meta.file), { withFileTypes: true }).filter(x => x.isFile() && !x.name.startsWith('~$') && !x.name.startsWith('.')).slice(0, 200).map(x => ({ name: x.name, size: fs.statSync(path.join(path.dirname(meta.file), x.name)).size })); } catch (e) { }
-  return { name: path.basename(meta.file), bytes: new Uint8Array(data), saved, files };
+  return { name: path.basename(meta.file), bytes: new Uint8Array(data), saved, files, view };
 });
 ipcMain.handle('lp:end', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');

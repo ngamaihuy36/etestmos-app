@@ -42,4 +42,17 @@ function arrange(kind, file, area) {
   };
   for (const t of tries) setTimeout(() => once().catch(() => { }), t);
 }
-module.exports = { save, close, arrange };
+
+// Đọc trạng thái cửa sổ (Show/Hide ¶, thước, đường lưới, zoom…) — thứ không lưu trong tệp.
+// Chỉ Windows (COM). macOS: không đọc được, trả null.
+async function viewState(kind, file) {
+  if (process.platform !== 'win32') return null;
+  const get = (expr) => `$(try{ ${expr} }catch{ $null })`;
+  let body;
+  if (kind === 'word') body = `$w=$d.Windows.Item(1); $v=$w.View; [pscustomobject]@{ showAll=(${get('$v.ShowAll')}); tabs=(${get('$v.ShowTabs')}); spaces=(${get('$v.ShowSpaces')}); hidden=(${get('$v.ShowHiddenText')}); rulers=(${get('$w.DisplayRulers')}); tableGrid=(${get('$v.TableGridlines')}); viewType=(${get('$v.Type')}); zoom=(${get('$v.Zoom.Percentage')}) }`;
+  else if (kind === 'excel') body = `$w=$d.Windows.Item(1); [pscustomobject]@{ gridlines=(${get('$w.DisplayGridlines')}); headings=(${get('$w.DisplayHeadings')}); formulaBar=(${get('$a.DisplayFormulaBar')}); zoom=(${get('$w.Zoom')}) }`;
+  else body = `$w=$a.ActiveWindow; [pscustomobject]@{ zoom=(${get('$w.View.Zoom')}) }`;
+  const out = await ps(winFind(kind, file) + ` if($d){ (${body}) | ConvertTo-Json -Compress } else { 'null' }`);
+  try { return JSON.parse(out); } catch (e) { return null; }
+}
+module.exports = { save, close, arrange, viewState };
