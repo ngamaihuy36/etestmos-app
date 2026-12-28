@@ -16,8 +16,8 @@ function readConf() {
 }
 function saveConf(c) { fs.mkdirSync(path.dirname(CONF_FILE()), { recursive: true }); fs.writeFileSync(CONF_FILE(), JSON.stringify(c, null, 1)); }
 let conf, win, normalBounds = null, barOn = false;
-const WORK_ROOT = () => path.join(app.getPath('home'), 'eTestMOS'); // C:\Users\<tên>\eTestMOS (không phụ thuộc OneDrive)
-const OLD_ROOT = () => path.join(app.getPath('documents'), 'eTestMOS'); // nơi cũ (bản 1.0), vẫn dùng nếu bài đang làm dở nằm ở đó
+const WORK_ROOT = () => path.join(app.getPath('home'), 'Documents'); // C:\Users\<tên>\Documents: mỗi lượt/dự án một thư mục "Lượt N – tên", xóa khi nộp bài
+const OLD_ROOTS = () => [path.join(app.getPath('home'), 'eTestMOS'), path.join(app.getPath('documents'), 'eTestMOS')]; // nơi cũ, vẫn nhận bài làm dở nằm ở đó
 const safe = (s) => String(s || '').normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'tep';
 const origin = () => { try { return new URL(conf.serverUrl).origin; } catch (e) { return ''; } };
 
@@ -72,10 +72,10 @@ function officeArea() {
 
 // ---- cầu nối cho trang web (window.lpApp) ----
 const fromThisServer = (e) => { try { return new URL(e.senderFrame.url).origin === origin(); } catch (x) { return false; } };
-const allDirs = () => { const out = []; for (const r of [WORK_ROOT(), OLD_ROOT()]) { try { for (const d of fs.readdirSync(r)) out.push(path.join(r, d)); } catch (x) { } } return out; };
+const allDirs = () => { const out = []; for (const r of [WORK_ROOT(), ...OLD_ROOTS()]) { try { for (const d of fs.readdirSync(r)) out.push(path.join(r, d)); } catch (x) { } } return out; };
 const projDir = (attempt, pid, title) => {
-  const n = safe(`Lượt ${attempt} – ${title || 'Dự án ' + pid}`), d = path.join(WORK_ROOT(), n), o = path.join(OLD_ROOT(), n);
-  return !fs.existsSync(d) && fs.existsSync(o) ? o : d;
+  const n = safe(`Lượt ${attempt} – ${title || 'Dự án ' + pid}`), d = path.join(WORK_ROOT(), n), o = OLD_ROOTS().map(r => path.join(r, n)).find(x => fs.existsSync(x));
+  return !fs.existsSync(d) && o ? o : d;
 };
 ipcMain.handle('lp:info', () => ({ version: app.getVersion(), platform: process.platform, workRoot: WORK_ROOT() }));
 ipcMain.handle('lp:open', async (e, a) => {
