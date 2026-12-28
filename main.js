@@ -133,9 +133,16 @@ ipcMain.handle('lp:cleanProject', async (e, a) => {
 });
 ipcMain.handle('lp:end', async (e, a) => {
   if (!fromThisServer(e)) throw new Error('Không có quyền.');
-  try { for (const d of allDirs()) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (m.attempt === a.attempt) await office.close(m.kind, m.file, a.save !== false).catch(() => { }); } catch (x) { } } } catch (x) { }
+  // kết thúc phiên: lưu, đóng mọi tài liệu của lượt này rồi xóa các thư mục bài làm (bài đã nộp lên máy chủ trước khi gọi)
+  const mine = [];
+  try { for (const d of allDirs()) { try { const m = JSON.parse(fs.readFileSync(path.join(d, '.lomo.json'), 'utf8')); if (String(m.attempt) === String(a.attempt)) { mine.push(d); await office.close(m.kind, m.file, a.save !== false).catch(() => { }); } } catch (x) { } } } catch (x) { }
+  let removed = 0;
+  if (a.remove !== false && mine.length) {
+    await new Promise(r => setTimeout(r, 800));
+    for (const d of mine) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 6, retryDelay: 600 }); if (!fs.existsSync(d)) removed++; } catch (x) { } }
+  }
   setBar(false);
-  return true;
+  return { ok: true, found: mine.length, removed };
 });
 ipcMain.handle('lp:bar', (e, on, mode) => setBar(!!on, mode));
 ipcMain.handle('lp:folder', (e, a) => { let d = WORK_ROOT(); try { if (a && a.attempt) { const pd = projDir(a.attempt, a.pid, a.title); if (fs.existsSync(pd)) d = pd; } } catch (x) { } fs.mkdirSync(d, { recursive: true }); shell.openPath(d); return d; });
