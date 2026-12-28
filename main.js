@@ -137,7 +137,7 @@ ipcMain.handle('lp:end', async (e, a) => {
 ipcMain.handle('lp:bar', (e, on, mode) => setBar(!!on, mode));
 ipcMain.handle('lp:folder', (e, a) => { let d = WORK_ROOT(); try { if (a && a.attempt) { const pd = projDir(a.attempt, a.pid, a.title); if (fs.existsSync(pd)) d = pd; } } catch (x) { } fs.mkdirSync(d, { recursive: true }); shell.openPath(d); return d; });
 ipcMain.handle('lp:setServer', async (e, url) => {
-  let u; try { u = new URL(String(url).trim()); } catch (x) { throw new Error('Địa chỉ chưa đúng. Ví dụ: https://lomo-practice.ten-truong.workers.dev'); }
+  let u; try { u = new URL(String(url).trim()); } catch (x) { throw new Error('Địa chỉ chưa đúng. Ví dụ: https://etestmos.lomonoxop.workers.dev'); }
   if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') throw new Error('Địa chỉ phải bắt đầu bằng https://');
   conf.serverUrl = u.origin; saveConf({ serverUrl: conf.serverUrl }); win.loadURL(conf.serverUrl); return true;
 });
