@@ -50,7 +50,7 @@ async function viewState(kind, file) {
   if (process.platform !== 'win32') return null;
   const get = (expr) => `$(try{ ${expr} }catch{ $null })`;
   let body;
-  if (kind === 'word') body = `$w=$d.Windows.Item(1); $v=$w.View; [pscustomobject]@{ showAll=(${get('$v.ShowAll')}); tabs=(${get('$v.ShowTabs')}); spaces=(${get('$v.ShowSpaces')}); hidden=(${get('$v.ShowHiddenText')}); rulers=(${get('$w.DisplayRulers')}); tableGrid=(${get('$v.TableGridlines')}); viewType=(${get('$v.Type')}); zoom=(${get('$v.Zoom.Percentage')}) }`;
+  if (kind === 'word') body = `$w=$d.Windows.Item(1); $v=$w.View; [pscustomobject]@{ showAll=(${get('$v.ShowAll')}); tabs=(${get('$v.ShowTabs')}); spaces=(${get('$v.ShowSpaces')}); hidden=(${get('$v.ShowHiddenText')}); rulers=(${get('$w.DisplayRulers')}); tableGrid=(${get('$v.TableGridlines')}); viewType=(${get('$v.Type')}); zoom=(${get('$v.Zoom.Percentage')}); reviewPane=(${get('$v.SplitSpecial')}); navPane=(${get('$w.DocumentMap')}) }`;
   else if (kind === 'excel') body = `$w=$d.Windows.Item(1); [pscustomobject]@{ gridlines=(${get('$w.DisplayGridlines')}); headings=(${get('$w.DisplayHeadings')}); formulaBar=(${get('$a.DisplayFormulaBar')}); zoom=(${get('$w.Zoom')}) }`;
   else body = `$w=$a.ActiveWindow; [pscustomobject]@{ zoom=(${get('$w.View.Zoom')}) }`;
   const out = await ps(winFind(kind, file) + ` if($d){ (${body}) | ConvertTo-Json -Compress } else { 'null' }`);
