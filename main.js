@@ -32,13 +32,18 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:') && new URL(url).origin !== origin()) { e.preventDefault(); shell.openExternal(url); } });
   win.webContents.on('did-fail-load', (e, code, desc, url, isMain) => { if (isMain && code !== -3) win.loadFile('setup.html', { query: { err: desc, url: conf.serverUrl } }); });
   win.on('close', (e) => { if (barOn) { e.preventDefault(); setBar(false); } });
+  // trang web có thể chặn thoát (onbeforeunload còn sót) → Electron im lặng không đóng. Hỏi một lần rồi cho thoát.
+  win.webContents.on('will-prevent-unload', (e) => {
+    const r = require('electron').dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Thoát', 'Ở lại'], defaultId: 0, cancelId: 1, title: 'eTestMOS', message: 'Trang đang báo còn dữ liệu chưa lưu. Em vẫn muốn thoát?' });
+    if (r === 0) e.preventDefault();
+  });
   // tải tệp từ trang (ví dụ bấm link tải) → lưu vào thư mục Tải về như trình duyệt
   win.webContents.session.on('will-download', (e, item) => { item.setSavePath(path.join(app.getPath('downloads'), item.getFilename())); item.once('done', (ev, st) => { if (st === 'completed') shell.showItemInFolder(item.getSavePath()); }); });
   if (conf.serverUrl) win.loadURL(conf.serverUrl); else win.loadFile('setup.html');
 }
 
 // thanh nhiệm vụ nằm dưới màn hình, luôn trên cùng (như GMetrix)
-const BAR_H = 270, SIDE_W = 400;
+const BAR_H = 230, SIDE_W = 400;
 let barMode = 'bar';
 function boundsFor(wa, mode) { return mode === 'left' ? { x: wa.x, y: wa.y, width: SIDE_W, height: wa.height } : { x: wa.x, y: wa.y + wa.height - BAR_H, width: wa.width, height: BAR_H }; }
 function setBar(on, mode) {
